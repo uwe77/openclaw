@@ -1,0 +1,9 @@
+# 以你原本的龍蝦大腦為基礎
+FROM openclaw:local
+
+# 切換到最高權限，安裝 Docker 命令行工具
+USER root
+RUN apt-get update && apt-get install -y docker.io
+
+# 裝完後切換回原本的 node 使用者，確保安全與權限正確
+USER node

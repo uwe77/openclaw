@@ -1,6 +1,9 @@
 services:
   openclaw-gateway:
-    image: ${OPENCLAW_IMAGE:-openclaw:local}
+    # image: ${OPENCLAW_IMAGE:-openclaw:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
     environment:
       HOME: /home/node
       TERM: xterm-256color
@@ -9,6 +12,7 @@ services:
       CLAUDE_AI_SESSION_KEY: ${CLAUDE_AI_SESSION_KEY:-}
       CLAUDE_WEB_SESSION_KEY: ${CLAUDE_WEB_SESSION_KEY:-}
       CLAUDE_WEB_COOKIE: ${CLAUDE_WEB_COOKIE:-}
+      SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
     volumes:
       - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace
@@ -17,9 +21,11 @@ services:
       ## (build with --build-arg OPENCLAW_INSTALL_DOCKER_CLI=1) or use
       ## docker-setup.sh with OPENCLAW_SANDBOX=1 for automated setup.
       ## Set DOCKER_GID to the host's docker group GID (run: stat -c '%g' /var/run/docker.sock).
-      # - /var/run/docker.sock:/var/run/docker.sock
-    # group_add:
-    #   - "${DOCKER_GID:-999}"
+      - /var/run/docker.sock:/var/run/docker.sock
+      ## Setup github ssh-key forwarding for private repo access in agents. Requires ssh-agent running on host with keys added.
+      - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+    group_add:
+      - "${DOCKER_GID:-999}"
     ports:
       - "${OPENCLAW_GATEWAY_PORT:-18789}:18789"
       - "${OPENCLAW_BRIDGE_PORT:-18790}:18790"
@@ -47,6 +53,63 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  skill-browser:
+    image: node:22-bookworm
+    container_name: skill-browser
+    user: root
+    # 1. 確保自動重啟
+    restart: always
+    # 2. 增加共享記憶體，防止 Chromium 渲染大網頁時崩潰 (關鍵！)
+    shm_size: '2gb'
+    environment:
+      - BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
+      - BROWSER_ARGS=--no-sandbox,--disable-setuid-sandbox
+    working_dir: /home/node/.openclaw/workspace
+    tty: true
+    volumes:
+      - ~/.openclaw:/home/node/.openclaw
+      - ~/.openclaw/workspace:/home/node/.openclaw/workspace
+    command: >
+      sh -c "
+      mkdir -p /home/node/.openclaw/workspace &&
+      apt-get update && 
+      apt-get install -y chromium fonts-freefont-ttf libnss3 libgbm1 --no-install-recommends &&
+      npm install -g agent-browser --legacy-peer-deps &&
+      echo 'Skill Browser with System Chromium is Ready!' &&
+      tail -f /dev/null"
+
+  # 替換掉原本的 openclaw-tunnel
+  ngrok-tunnel:
+    image: ngrok/ngrok:latest
+    container_name: openclaw-ngrok
+    restart: always
+    environment:
+      - NGROK_AUTHTOKEN=3Aq1bDNp6oXnlDAmDfrKEUllBSm_75YQNEGghJ9oabP1ReXDf
+    # 修正語法：將 --domain 改為 --url
+    command: >
+      http --url=urijah-leachiest-abstemiously.ngrok-free.dev openclaw-gateway:18789
+    depends_on:
+      - openclaw-gateway
+    ports:
+      - "4040:4040"
+
+  skill-gog:
+    image: golang:1.22-bookworm
+    container_name: skill-gog
+    working_dir: /home/node/.openclaw/workspace
+    volumes:
+      # 關鍵：將你的 Google 授權憑證保存在這裡，重啟才不會消失
+      - ~/.openclaw/gog-auth:/root/.config/gog
+      - ~/.openclaw/workspace:/home/node/.openclaw/workspace
+    environment:
+      - GOG_ACCOUNT=uwe.aiagent.mac@gmail.com # 你的預設帳號
+    command: >
+      sh -c "
+      go install github.com/steipete/tap/gogcli@latest &&
+      ln -s /go/bin/gogcli /usr/local/bin/gog &&
+      echo 'GOG CLI (Google Workspace) is Ready!' &&
+      tail -f /dev/null"
 
   openclaw-cli:
     image: ${OPENCLAW_IMAGE:-openclaw:local}
